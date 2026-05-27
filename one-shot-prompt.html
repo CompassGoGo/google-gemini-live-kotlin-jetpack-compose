@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gemini Live Smart Speaker Web Demo One-Shot Prompt</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f4f7f9;
+        --panel: #ffffff;
+        --line: #d5dde5;
+        --text: #15212b;
+        --muted: #5d6b78;
+        --accent: #167c80;
+        --code: #0d1821;
+      }
+
+      * {
+        box-sizing: border-box;
+        letter-spacing: 0;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Segoe UI", system-ui, sans-serif;
+        line-height: 1.6;
+      }
+
+      main {
+        width: min(1120px, calc(100% - 32px));
+        margin: 0 auto;
+        padding: 32px 0 48px;
+      }
+
+      header,
+      section {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+      }
+
+      header {
+        padding: 28px;
+        margin-bottom: 18px;
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: clamp(1.6rem, 3vw, 2.4rem);
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+
+      section {
+        padding: 0;
+        overflow: hidden;
+      }
+
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        border-bottom: 1px solid var(--line);
+        padding: 14px 18px;
+      }
+
+      .bar strong {
+        color: var(--accent);
+      }
+
+      button {
+        min-height: 40px;
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        background: var(--accent);
+        color: #ffffff;
+        cursor: pointer;
+        font: inherit;
+        padding: 0 14px;
+      }
+
+      pre {
+        margin: 0;
+        overflow: auto;
+        max-height: 72vh;
+        background: var(--code);
+        color: #e8f1f7;
+        padding: 20px;
+        font: 0.92rem/1.55 Consolas, "Cascadia Mono", monospace;
+        white-space: pre-wrap;
+      }
+
+      .status {
+        min-height: 22px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1218;
+          --panel: #151d25;
+          --line: #344554;
+          --text: #f3f5f7;
+          --muted: #a4b3bf;
+          --accent: #2fc8c2;
+          --code: #090f14;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Gemini Live Smart Speaker One-Shot Prompt</h1>
+        <p>새 Codex 세션에 그대로 붙여 넣어 Web Demo부터 재생성할 수 있는 원샷 프롬프트입니다.</p>
+      </header>
+
+      <section>
+        <div class="bar">
+          <strong>Prompt</strong>
+          <button id="copyButton" type="button">Copy prompt</button>
+        </div>
+        <pre id="prompt">Android 태블릿/모바일 기기를 Google 스마트 스피커처럼 활용하는 Gemini Live 음성 비서 앱을 Kotlin + Jetpack Compose로 개발해줘.
+
+단, 먼저 `web-demo/` 로컬 Web Demo와 PowerShell 프록시를 완성해줘. Android 전체 프로젝트는 Web Demo 확인 후 진행한다.
+
+[전체 목표]
+- Android Studio에서 바로 빌드 가능한 Kotlin + Jetpack Compose 프로젝트
+- Android 8.0 API 26 이상
+- Gemini Multimodal Live API WebSocket 기반 양방향 실시간 음성 대화
+- Foreground Service 기반 스마트 스피커 모드
+- AudioRecord 입력: PCM16, 16 kHz, mono
+- AudioTrack 출력: PCM16, 24 kHz, mono
+- API 키는 Android 프로젝트 루트 `local.properties`의 `GEMINI_LIVE_API_KEY`에서 로드
+- REST API 단발 호출 금지. 반드시 `wss://` Live WebSocket 사용
+
+[먼저 만들 Web Demo]
+`web-demo/index.html`과 `web-demo/start-audio-proxy.ps1`를 생성해줘.
+
+## web-demo/index.html 요구사항
+- 로컬 대시보드 UI
+- Gemini 직접 연결 모드와 로컬 프록시 모드 둘 다 지원
+- 임시 Gemini API 키 입력 박스 제공
+  - 브라우저 세션에서만 사용
+  - localStorage 등 저장 금지
+- 기본 모델:
+  - `models/gemini-3.1-flash-live-preview`
+- Gemini 직접 연결 endpoint:
+  - `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${API_KEY}`
+- WebSocket open 직후 첫 프레임:
+  - `{"setup":{"model":"models/gemini-3.1-flash-live-preview","generationConfig":{"responseModalities":["AUDIO"]}}}`
+- 서버 응답 중 `setupComplete`를 받으면 상태를 `Idle`로 전환
+- WebSocket 메시지가 Blob으로 오는 경우 `await raw.text()` 후 JSON 파싱
+- 연결 상태를 명확히 표시:
+  - Disconnected
+  - Connecting
+  - Configuring
+  - Idle
+  - Listening
+  - Gemini speaking
+  - Interrupted
+  - Rejected
+  - Connect timeout
+  - Mic blocked
+  - Wake standby
+- 서버 close code/reason을 Frame log에 표시
+- API 키가 없으면 연결하지 않고 `API key needed` 표시
+
+## 마이크 입력
+- `getUserMedia`로 마이크 입력
+- 브라우저 오디오 입력을 16 kHz mono PCM16으로 리샘플링
+- Gemini 직접 연결 시 프레임:
+  - `{"realtimeInput":{"audio":{"mimeType":"audio/pcm;rate=16000","data":"BASE64_PCM"}}}`
+- 로컬 프록시 연결 시 프레임:
+  - `{"realtimeInput":{"mediaChunks":[{"mimeType":"audio/pcm;rate=16000","data":"BASE64_PCM"}]}}`
+- 마이크 입력 레벨 meter 표시
+- 음성 RMS가 threshold 이상이면:
+  - `Voice received`
+  - `Last voice` timestamp 갱신
+  - `Input packets`, `Input bytes` 증가 표시
+- 마이크 권한 거부 시:
+  - status `Mic blocked`
+  - voice label `Microphone permission denied in this browser`
+  - log `mic error Permission denied`
+
+## 오디오 출력
+- 서버 응답:
+  - `serverContent.modelTurn.parts[].inlineData.data`
+- Base64 PCM을 디코딩해서 Web Audio로 24 kHz mono PCM 재생
+- 출력 큐 ms 표시
+- Interrupt 버튼:
+  - 현재 재생 중인 오디오 queue flush
+  - 로컬 프록시 모드에서는 `{ "proxyInterrupt": { "reason": "barge-in" } }` 전송
+  - Gemini 직접 모드에서는 로컬 playback flush만 수행
+
+## Wake word 기능
+다음 wake words를 지원:
+- `Gemini`
+- `제미나이`
+- `제미나이야`
+- `제미`
+- `제미야`
+- `제마야`
+
+Web Demo에서는 browser `SpeechRecognition` 또는 `webkitSpeechRecognition` 사용:
+- `Arm wake words` / `Disarm wake words` 버튼
+- wake listener status 표시
+- `Last wake phrase` 표시
+- punctuation과 공백을 제거하고 case-insensitive 비교
+- wake phrase 감지 시:
+  - `Wake phrase received`
+  - `Awake`
+  - Gemini가 연결되어 있으면 mic stream 시작
+  - Gemini가 idle shutdown으로 disconnected 상태이고 API key input에 키가 남아 있으면 Gemini 자동 재연결 후 mic stream 시작
+- 브라우저가 SpeechRecognition을 지원하지 않으면 `Wake unsupported`
+- 권한 거부 시 `Wake blocked`
+
+## Idle timeout
+- Gemini 직접 연결 세션에 대해 1분 inactivity timer 추가
+- UI metric:
+  - `Idle shutdown`
+  - countdown 형식 `0:59`, `0:58`...
+- timer reset 조건:
+  - Gemini `setupComplete`
+  - user voice detected
+  - Gemini audio received
+  - Gemini transcript/activity received
+  - interruption
+- 1분간 inactivity면:
+  - mic stop
+  - playback flush
+  - Gemini WebSocket close code `1000`, reason `idle timeout`
+  - status `Wake standby`
+  - wake mode가 armed였으면 계속 armed 상태 유지
+  - log:
+    - `idle timeout 1 minute inactive; closing Gemini and returning to wake standby`
+    - `socket close ... reason idle timeout`
+
+## UI 레이아웃
+- 반응형 대시보드
+- 상태 pill
+- 버튼:
+  - Connect Gemini
+  - Connect local proxy
+  - Arm wake words
+  - Start mic
+  - Interrupt
+  - Clear log
+- 입력:
+  - Temporary Gemini API key
+  - Live model
+  - Connection target readonly
+- Metrics:
+  - Input packets
+  - Input bytes
+  - Output queue
+  - Last voice
+  - Last wake phrase
+  - Idle shutdown
+- Canvas waveform:
+  - mic input waveform
+  - Gemini output waveform
+- Frame log panel
+
+## web-demo/start-audio-proxy.ps1 요구사항
+- PowerShell only
+- 포트 4180
+- `/health` 응답 문자열 정확히:
+  - `gemini-live-audio-proxy-2026-05-22-v1-no-httputility`
+- `System.Web.HttpUtility` 사용 금지
+- `HttpListener` 사용하지 말고 `System.Net.Sockets.TcpListener` 기반으로 직접 HTTP/WebSocket 처리
+- IPv4/IPv6 localhost 모두 지원:
+  - `IPAddress.IPv6Any`
+  - `Server.DualMode = $true`
+- 직접 구현:
+  - HTTP request parsing
+  - query string decoding via `System.Uri.UnescapeDataString`
+  - WebSocket handshake
+  - masked client frame decode
+  - server text frame encode
+- `/`와 `/index.html`에서 `index.html` 제공
+- `/ws`에서 WebSocket accept
+- 첫 프레임은 `setup` 또는 `config` 허용
+- setup/config 이후 `setupComplete` 응답
+- audio frame은 둘 다 허용:
+  - `realtimeInput.audio`
+  - `realtimeInput.mediaChunks`
+- 입력 PCM Base64 decode 후 packet count/bytes log
+- 매 3개 입력 packet마다 Gemini-shaped fake audio 응답:
+  - `serverContent.modelTurn.parts[].inlineData`
+  - `mimeType: "audio/pcm;rate=24000"`
+  - Base64 PCM tone chunk
+- `proxyInterrupt` 수신 시:
+  - `{"serverContent":{"interrupted":true,"turnComplete":true}}`
+
+[검증]
+- `/health` 확인
+- 로컬 프록시 연결 시:
+  - socket open
+  - setup sent
+  - setupComplete received
+  - Start mic enabled
+- Gemini 직접 연결은 실제 키가 있어야 함. invalid key 테스트 시 close reason이 log에 보여야 함.
+- 브라우저 mic 권한 거부도 UI에 명확히 보여야 함.
+
+[그 다음 Android 프로젝트 요구사항]
+Web Demo 확인 후 Android 프로젝트 전체 생성:
+- Kotlin
+- Jetpack Compose Material 3
+- MVVM + Repository + Clean Architecture
+- Data / Domain / Presentation 분리
+- OkHttp WebSocket
+- Java-WebSocket dependency 포함
+- Coroutines + Flow
+- Foreground Service + notification channel
+- AudioRecord 16 kHz PCM16 mono
+- AudioTrack 24 kHz PCM16 mono
+- Barge-in 시 AudioTrack flush
+- API key는 `local.properties`의 `GEMINI_LIVE_API_KEY`
+- 키 누락 시 UI warning banner 및 streaming disabled
+- portrait/landscape responsive tablet UI
+- 상태별 색상:
+  - Error/Disconnected: `0xFFE53935`
+  - Idle/Listening: `0xFF4CAF50`
+  - Gemini Speaking: `0xFF2196F3`
+  - Interrupted: `0xFFFF9800`
+
+[문서 산출물]
+Android 프로젝트 진행 시:
+- README.md
+- docs/PRD.md
+- docs/IA.md
+- docs/FRD.md
+- local.properties.example
+
+[중요]
+먼저 Web Demo만 완성하고 검증해줘. Android 프로젝트는 사용자가 Web Demo 확인했다고 말한 뒤 생성해줘.</pre>
+        <div class="bar">
+          <span class="status" id="status">Ready</span>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const copyButton = document.querySelector("#copyButton");
+      const promptElement = document.querySelector("#prompt");
+      const statusElement = document.querySelector("#status");
+
+      copyButton.addEventListener("click", async () => {
+        const text = promptElement.textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          statusElement.textContent = "Copied to clipboard.";
+        } catch (error) {
+          statusElement.textContent = "Clipboard copy failed. Select the text manually.";
+        }
+      });
+    </script>
+  </body>
+</html>
